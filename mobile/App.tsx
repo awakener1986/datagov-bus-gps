@@ -1,0 +1,384 @@
+import { StatusBar } from 'expo-status-bar';
+import packageInfo from './package.json';
+import { useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  AppState,
+  Pressable,
+  SafeAreaView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import MapView, { Callout, Marker, PROVIDER_GOOGLE, Region } from 'react-native-maps';
+import { T561BusIcon } from './src/components/T561BusIcon';
+import {
+  fetchT561Snapshot,
+  POLL_INTERVAL_MS,
+  T561Bus,
+} from './src/lib/gtfsRealtime';
+
+const DEFAULT_BUS_LOCATION = {
+  latitude: 3.0414985359397497,
+  longitude: 101.7049162076782,
+};
+
+const INITIAL_REGION: Region = {
+  ...DEFAULT_BUS_LOCATION,
+  latitudeDelta: 0.055,
+  longitudeDelta: 0.055,
+};
+
+function formatTime(date: Date): string {
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function formatSpeed(speedMetersPerSecond: number | null): string {
+  return speedMetersPerSecond === null
+    ? '—'
+    : `${Math.round(speedMetersPerSecond * 3.6)} km/h`;
+}
+
+function BusMarker({ bus }: { bus: T561Bus }) {
+  return (
+    <Marker
+      coordinate={{ latitude: bus.latitude, longitude: bus.longitude }}
+      title={`Rapid bus T561 · ${bus.vehicleId}`}
+      description={`Speed ${formatSpeed(bus.speedMetersPerSecond)} · Heading ${
+        bus.bearing === null ? '—' : `${Math.round(bus.bearing)}°`
+      }`}
+      anchor={{ x: 0.5, y: 0.96 }}
+    >
+      <T561BusIcon />
+      <Callout>
+        <View style={styles.callout}>
+          <Text style={styles.calloutTitle}>Rapid bus T561</Text>
+          <Text style={styles.calloutText}>Vehicle {bus.vehicleId}</Text>
+          <Text style={styles.calloutText}>
+            {formatSpeed(bus.speedMetersPerSecond)} ·{' '}
+            {bus.bearing === null ? 'Heading unavailable' : `${Math.round(bus.bearing)}°`}
+          </Text>
+        </View>
+      </Callout>
+    </Marker>
+  );
+}
+
+export default function App() {
+  const mapRef = useRef<MapView>(null);
+  const [active, setActive] = useState(AppState.currentState === 'active');
+  const [buses, setBuses] = useState<T561Bus[]>([]);
+  const [matchedVehicles, setMatchedVehicles] = useState(0);
+  const [lastChecked, setLastChecked] = useState<Date | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      setActive(nextState === 'active');
+    });
+
+    return () => subscription.remove();
+  }, []);
+
+  useEffect(() => {
+    if (!active) {
+      return;
+    }
+
+    let disposed = false;
+    let requestInFlight = false;
+    let requestController: AbortController | null = null;
+
+    const poll = async () => {
+      if (disposed || requestInFlight) {
+        return;
+      }
+
+      requestInFlight = true;
+      requestController = new AbortController();
+      const timeout = setTimeout(() => requestController?.abort(), 20_000);
+
+      try {
+        const snapshot = await fetchT561Snapshot(requestController.signal);
+        if (!disposed) {
+          setBuses(snapshot.buses);
+          setMatchedVehicles(snapshot.matchedVehicles);
+          setLastChecked(snapshot.fetchedAt);
+          setError(null);
+        }
+      } catch (caught) {
+        if (!disposed && !requestController.signal.aborted) {
+          setError(caught instanceof Error ? caught.message : 'Could not load the live feed.');
+        }
+      } finally {
+        clearTimeout(timeout);
+        requestInFlight = false;
+        requestController = null;
+        if (!disposed) {
+          setLoading(false);
+        }
+      }
+    };
+
+    void poll();
+    const interval = setInterval(() => void poll(), POLL_INTERVAL_MS);
+
+    return () => {
+      disposed = true;
+      clearInterval(interval);
+      requestController?.abort();
+    };
+  }, [active]);
+
+  const recenter = () => {
+    const bus = buses[0];
+    mapRef.current?.animateToRegion(
+      bus
+        ? {
+            latitude: bus.latitude,
+            longitude: bus.longitude,
+            latitudeDelta: 0.025,
+            longitudeDelta: 0.025,
+          }
+        : {
+            latitude: DEFAULT_BUS_LOCATION.latitude,
+            longitude: DEFAULT_BUS_LOCATION.longitude,
+            latitudeDelta: INITIAL_REGION.latitudeDelta,
+            longitudeDelta: INITIAL_REGION.longitudeDelta,
+          },
+      350,
+    );
+  };
+
+  const statusMessage = loading
+    ? 'Connecting to the live feed…'
+    : error
+      ? buses.length > 0
+        ? 'Showing last known bus positions; the live feed is unavailable.'
+        : 'Could not check live T561 bus positions.'
+      : buses.length > 0
+        ? `${buses.length} T561 ${buses.length === 1 ? 'bus' : 'buses'} on the map`
+        : matchedVehicles > 0
+          ? 'T561 is in the feed, but GPS coordinates are unavailable.'
+          : 'No live T561 buses are currently reported. Showing default location.';
+
+  return (
+    <SafeAreaView style={styles.screen}>
+      <StatusBar style="dark" />
+      <View style={styles.header}>
+        <View>
+          <Text style={styles.eyebrow}>RAPID KL · MRT FEEDER</Text>
+          <Text style={styles.title}>T561 Bus Tracker</Text>
+        </View>
+        <View style={styles.routeBadge}>
+          <Text style={styles.routeBadgeText}>T561</Text>
+        </View>
+      </View>
+
+      <View style={styles.mapFrame}>
+        <MapView
+          ref={mapRef}
+          provider={PROVIDER_GOOGLE}
+          style={styles.map}
+          initialRegion={INITIAL_REGION}
+          toolbarEnabled={false}
+        >
+          {buses.map((bus) => (
+            <BusMarker key={bus.vehicleId} bus={bus} />
+          ))}
+          {!loading && lastChecked !== null && buses.length === 0 && matchedVehicles === 0 ? (
+            <Marker
+              coordinate={DEFAULT_BUS_LOCATION}
+              title="T561 · default location"
+              description="This is a configured fallback, not a live bus position."
+              anchor={{ x: 0.5, y: 0.96 }}
+            >
+              <T561BusIcon muted />
+              <Callout>
+                <View style={styles.callout}>
+                  <Text style={styles.calloutTitle}>T561 default location</Text>
+                  <Text style={styles.calloutText}>3.041499, 101.704916</Text>
+                  <Text style={styles.calloutText}>Not a live GPS position</Text>
+                </View>
+              </Callout>
+            </Marker>
+          ) : null}
+        </MapView>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Center map on the T561 bus"
+          onPress={recenter}
+          style={({ pressed }) => [styles.recenterButton, pressed && styles.pressed]}
+        >
+          <Text style={styles.recenterText}>Center bus</Text>
+        </Pressable>
+      </View>
+
+      <View style={styles.panel}>
+        <View style={styles.statusRow}>
+          {loading ? (
+            <ActivityIndicator color="#147D64" size="small" />
+          ) : (
+            <View style={[styles.statusDot, error ? styles.errorDot : null]} />
+          )}
+          <Text style={styles.statusText}>{statusMessage}</Text>
+        </View>
+        <Text style={styles.updatedText}>
+          {lastChecked
+            ? `Last checked ${formatTime(lastChecked)} · refreshes every 30 seconds`
+            : 'Live positions refresh every 30 seconds while this app is open.'}
+        </Text>
+        {error ? <Text style={styles.errorText}>{error}</Text> : null}
+        <Text style={styles.attribution}>
+          Live vehicle positions · Prasarana via data.gov.my
+        </Text>
+      </View>
+      <View style={styles.footer}>
+        <Text style={styles.versionText}>Version {packageInfo.version}</Text>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: '#F5F8F7',
+  },
+  footer: {
+    alignItems: 'center',
+    paddingBottom: 8,
+    paddingTop: 4,
+  },
+  versionText: {
+    color: '#73847D',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  header: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+  },
+  eyebrow: {
+    color: '#507066',
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 1.2,
+  },
+  title: {
+    color: '#172D27',
+    fontSize: 22,
+    fontWeight: '700',
+    marginTop: 3,
+  },
+  routeBadge: {
+    alignItems: 'center',
+    backgroundColor: '#147D64',
+    borderRadius: 12,
+    justifyContent: 'center',
+    minWidth: 62,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  routeBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  mapFrame: {
+    flex: 1,
+    marginHorizontal: 12,
+    overflow: 'hidden',
+    borderRadius: 20,
+  },
+  map: {
+    flex: 1,
+  },
+  callout: {
+    minWidth: 170,
+    padding: 4,
+  },
+  calloutTitle: {
+    color: '#172D27',
+    fontSize: 14,
+    fontWeight: '700',
+    marginBottom: 4,
+  },
+  calloutText: {
+    color: '#425B53',
+    fontSize: 12,
+  },
+  recenterButton: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    bottom: 16,
+    elevation: 3,
+    paddingHorizontal: 15,
+    paddingVertical: 10,
+    position: 'absolute',
+    right: 14,
+    shadowColor: '#10241F',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.18,
+    shadowRadius: 5,
+  },
+  recenterText: {
+    color: '#174C3E',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  pressed: {
+    opacity: 0.75,
+  },
+  panel: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    marginTop: 12,
+    paddingHorizontal: 20,
+    paddingTop: 18,
+    paddingBottom: 20,
+  },
+  statusRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 9,
+  },
+  statusDot: {
+    backgroundColor: '#20A778',
+    borderRadius: 5,
+    height: 10,
+    width: 10,
+  },
+  errorDot: {
+    backgroundColor: '#D47B27',
+  },
+  statusText: {
+    color: '#172D27',
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  updatedText: {
+    color: '#64786F',
+    fontSize: 12,
+    marginTop: 8,
+  },
+  errorText: {
+    color: '#9C4A16',
+    fontSize: 12,
+    marginTop: 8,
+  },
+  attribution: {
+    borderTopColor: '#E8EFEC',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    color: '#73847D',
+    fontSize: 11,
+    marginTop: 14,
+    paddingTop: 12,
+  },
+});
