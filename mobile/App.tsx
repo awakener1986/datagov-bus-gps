@@ -27,6 +27,14 @@ import {
   T561Bus,
   T561Stop,
 } from './src/lib/gtfsRealtime';
+import {
+  loadTheme,
+  mapStyles,
+  saveTheme,
+  themeColors,
+  type ThemeColors,
+  type ThemeName,
+} from './src/lib/theme';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -70,10 +78,10 @@ function BusMarker({ bus }: { bus: T561Bus }) {
     >
       <T561BusIcon />
       <Callout>
-        <View style={styles.callout}>
-          <Text style={styles.calloutTitle}>Rapid bus T561</Text>
-          <Text style={styles.calloutText}>Vehicle {bus.vehicleId}</Text>
-          <Text style={styles.calloutText}>
+        <View style={markerStyles.callout}>
+          <Text style={markerStyles.calloutTitle}>Rapid bus T561</Text>
+          <Text style={markerStyles.calloutText}>Vehicle {bus.vehicleId}</Text>
+          <Text style={markerStyles.calloutText}>
             {formatSpeed(bus.speedMetersPerSecond)} ·{' '}
             {bus.bearing === null ? 'Heading unavailable' : `${Math.round(bus.bearing)}°`}
           </Text>
@@ -92,13 +100,13 @@ function StopMarker({ stop }: { stop: T561Stop }) {
       zIndex={1}
       anchor={{ x: 0.5, y: 0.5 }}
     >
-      <View style={styles.stopMarker}>
-        <View style={styles.stopDot} />
+      <View style={markerStyles.stopMarker}>
+        <View style={markerStyles.stopDot} />
       </View>
       <Callout>
-        <View style={styles.callout}>
-          <Text style={styles.calloutTitle}>{stop.name}</Text>
-          <Text style={styles.calloutText}>T561 bus stop · Stop ID {stop.stopId}</Text>
+        <View style={markerStyles.callout}>
+          <Text style={markerStyles.calloutTitle}>{stop.name}</Text>
+          <Text style={markerStyles.calloutText}>T561 bus stop · Stop ID {stop.stopId}</Text>
         </View>
       </Callout>
     </Marker>
@@ -107,6 +115,9 @@ function StopMarker({ stop }: { stop: T561Stop }) {
 
 export default function App() {
   const mapRef = useRef<MapView>(null);
+  const [theme, setTheme] = useState<ThemeName>(loadTheme);
+  const colors = themeColors[theme];
+  const styles = themedStyles[theme];
   const [active, setActive] = useState(AppState.currentState === 'active');
   const [buses, setBuses] = useState<T561Bus[]>([]);
   const [stops, setStops] = useState<T561Stop[]>([]);
@@ -292,6 +303,12 @@ export default function App() {
     };
   }, [active]);
 
+  const handleDarkModeToggle = (enabled: boolean) => {
+    const nextTheme = enabled ? 'dark' : 'light';
+    setTheme(nextTheme);
+    saveTheme(nextTheme);
+  };
+
   const recenter = () => {
     const bus = buses[0];
     mapRef.current?.animateToRegion(
@@ -326,7 +343,7 @@ export default function App() {
 
   return (
     <SafeAreaView style={styles.screen}>
-      <StatusBar style="dark" />
+      <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
       <View style={styles.header}>
         <View>
           <Text style={styles.eyebrow}>RAPID KL · MRT FEEDER</Text>
@@ -343,6 +360,7 @@ export default function App() {
           provider={PROVIDER_GOOGLE}
           style={styles.map}
           initialRegion={INITIAL_REGION}
+          customMapStyle={mapStyles[theme]}
           toolbarEnabled={false}
         >
           {stops.map((stop) => (
@@ -360,10 +378,10 @@ export default function App() {
             >
               <T561BusIcon muted />
               <Callout>
-                <View style={styles.callout}>
-                  <Text style={styles.calloutTitle}>T561 default location</Text>
-                  <Text style={styles.calloutText}>3.041499, 101.704916</Text>
-                  <Text style={styles.calloutText}>Not a live GPS position</Text>
+                <View style={markerStyles.callout}>
+                  <Text style={markerStyles.calloutTitle}>T561 default location</Text>
+                  <Text style={markerStyles.calloutText}>3.041499, 101.704916</Text>
+                  <Text style={markerStyles.calloutText}>Not a live GPS position</Text>
                 </View>
               </Callout>
             </Marker>
@@ -382,7 +400,7 @@ export default function App() {
       <View style={styles.panel}>
         <View style={styles.statusRow}>
           {loading ? (
-            <ActivityIndicator color="#147D64" size="small" />
+            <ActivityIndicator color={colors.accent} size="small" />
           ) : (
             <View style={[styles.statusDot, error ? styles.errorDot : null]} />
           )}
@@ -412,11 +430,23 @@ export default function App() {
             accessibilityLabel="Enable T561 checkpoint alert"
             value={checkpointAlertsEnabled}
             onValueChange={(enabled) => void handleCheckpointAlertToggle(enabled)}
-            trackColor={{ false: '#CBD5D1', true: '#9BD7C3' }}
-            thumbColor={checkpointAlertsEnabled ? '#147D64' : undefined}
+            trackColor={{ false: colors.switchTrackOff, true: colors.switchTrackOn }}
+            thumbColor={checkpointAlertsEnabled ? colors.accent : undefined}
           />
         </View>
         {notificationError ? <Text style={styles.errorText}>{notificationError}</Text> : null}
+        <View style={styles.alertRow}>
+          <View style={styles.alertCopy}>
+            <Text style={styles.alertTitle}>Dark mode</Text>
+          </View>
+          <Switch
+            accessibilityLabel="Enable dark mode"
+            value={theme === 'dark'}
+            onValueChange={handleDarkModeToggle}
+            trackColor={{ false: colors.switchTrackOff, true: colors.switchTrackOn }}
+            thumbColor={theme === 'dark' ? colors.accent : undefined}
+          />
+        </View>
         <Text style={styles.attribution}>
           Live bus positions and GTFS stops · Prasarana via data.gov.my
         </Text>
@@ -428,65 +458,8 @@ export default function App() {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: '#F5F8F7',
-    // SafeAreaView only applies insets on iOS, so clear the Android status bar here.
-    paddingTop: Platform.OS === 'android' ? (NativeStatusBar.currentHeight ?? 24) : 0,
-  },
-  footer: {
-    alignItems: 'center',
-    paddingBottom: 8,
-    paddingTop: 4,
-  },
-  versionText: {
-    color: '#73847D',
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  header: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-  },
-  eyebrow: {
-    color: '#507066',
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 1.2,
-  },
-  title: {
-    color: '#172D27',
-    fontSize: 22,
-    fontWeight: '700',
-    marginTop: 3,
-  },
-  routeBadge: {
-    alignItems: 'center',
-    backgroundColor: '#147D64',
-    borderRadius: 12,
-    justifyContent: 'center',
-    minWidth: 62,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-  },
-  routeBadgeText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  mapFrame: {
-    flex: 1,
-    marginHorizontal: 12,
-    overflow: 'hidden',
-    borderRadius: 20,
-  },
-  map: {
-    flex: 1,
-  },
+// Map callouts keep a white background in both themes, so these colors stay fixed.
+const markerStyles = StyleSheet.create({
   stopMarker: {
     alignItems: 'center',
     height: 28,
@@ -515,8 +488,69 @@ const styles = StyleSheet.create({
     color: '#425B53',
     fontSize: 12,
   },
+});
+
+const createStyles = (colors: ThemeColors) => StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: colors.background,
+    // SafeAreaView only applies insets on iOS, so clear the Android status bar here.
+    paddingTop: Platform.OS === 'android' ? (NativeStatusBar.currentHeight ?? 24) : 0,
+  },
+  footer: {
+    alignItems: 'center',
+    paddingBottom: 8,
+    paddingTop: 4,
+  },
+  versionText: {
+    color: colors.textMuted,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  header: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+  },
+  eyebrow: {
+    color: colors.eyebrow,
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 1.2,
+  },
+  title: {
+    color: colors.text,
+    fontSize: 22,
+    fontWeight: '700',
+    marginTop: 3,
+  },
+  routeBadge: {
+    alignItems: 'center',
+    backgroundColor: '#147D64',
+    borderRadius: 12,
+    justifyContent: 'center',
+    minWidth: 62,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  routeBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  mapFrame: {
+    flex: 1,
+    marginHorizontal: 12,
+    overflow: 'hidden',
+    borderRadius: 20,
+  },
+  map: {
+    flex: 1,
+  },
   recenterButton: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.button,
     borderRadius: 18,
     bottom: 16,
     elevation: 3,
@@ -530,7 +564,7 @@ const styles = StyleSheet.create({
     shadowRadius: 5,
   },
   recenterText: {
-    color: '#174C3E',
+    color: colors.buttonText,
     fontSize: 13,
     fontWeight: '700',
   },
@@ -538,7 +572,7 @@ const styles = StyleSheet.create({
     opacity: 0.75,
   },
   panel: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderTopLeftRadius: 22,
     borderTopRightRadius: 22,
     marginTop: 12,
@@ -561,24 +595,24 @@ const styles = StyleSheet.create({
     backgroundColor: '#D47B27',
   },
   statusText: {
-    color: '#172D27',
+    color: colors.text,
     flex: 1,
     fontSize: 15,
     fontWeight: '700',
   },
   updatedText: {
-    color: '#64786F',
+    color: colors.textSecondary,
     fontSize: 12,
     marginTop: 8,
   },
   stopsText: {
-    color: '#64786F',
+    color: colors.textSecondary,
     fontSize: 12,
     marginTop: 8,
   },
   alertRow: {
     alignItems: 'center',
-    borderTopColor: '#E8EFEC',
+    borderTopColor: colors.border,
     borderTopWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     gap: 12,
@@ -589,26 +623,31 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   alertTitle: {
-    color: '#172D27',
+    color: colors.text,
     fontSize: 13,
     fontWeight: '700',
   },
   alertDescription: {
-    color: '#64786F',
+    color: colors.textSecondary,
     fontSize: 11,
     marginTop: 3,
   },
   errorText: {
-    color: '#9C4A16',
+    color: colors.error,
     fontSize: 12,
     marginTop: 8,
   },
   attribution: {
-    borderTopColor: '#E8EFEC',
+    borderTopColor: colors.border,
     borderTopWidth: StyleSheet.hairlineWidth,
-    color: '#73847D',
+    color: colors.textMuted,
     fontSize: 11,
     marginTop: 14,
     paddingTop: 12,
   },
 });
+
+const themedStyles: Record<ThemeName, ReturnType<typeof createStyles>> = {
+  light: createStyles(themeColors.light),
+  dark: createStyles(themeColors.dark),
+};
