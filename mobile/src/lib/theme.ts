@@ -61,10 +61,10 @@ const themeFile = () => new File(Paths.document, 'theme.txt');
 export function loadTheme(): ThemeName {
   try {
     const file = themeFile();
-    return file.exists && file.textSync() === 'dark' ? 'dark' : 'light';
+    return file.exists && file.textSync() === 'light' ? 'light' : 'dark';
   } catch (caught) {
     console.warn('Could not read the saved theme.', caught);
-    return 'light';
+    return 'dark';
   }
 }
 
