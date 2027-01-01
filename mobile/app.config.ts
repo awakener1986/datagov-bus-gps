@@ -17,7 +17,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   return {
     ...config,
     name: 'T561 Bus Tracker',
-    slug: 't561-bus-tracker',
+    slug: 'datagov-bus-gps',
+    owner: 'awakener1986',
     version: packageInfo.version,
     android: {
       ...config.android,

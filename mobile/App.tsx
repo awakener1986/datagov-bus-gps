@@ -4,14 +4,22 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
+  Platform,
   Pressable,
   SafeAreaView,
+  StatusBar as NativeStatusBar,
   StyleSheet,
+  Switch,
   Text,
   View,
 } from 'react-native';
+import * as Notifications from 'expo-notifications';
 import MapView, { Callout, Marker, PROVIDER_GOOGLE, Region } from 'react-native-maps';
 import { T561BusIcon } from './src/components/T561BusIcon';
+import {
+  findCheckpointPassages,
+  type ObservedBusPosition,
+} from './src/lib/checkpointAlert';
 import {
   fetchT561Stops,
   fetchT561Snapshot,
@@ -19,6 +27,15 @@ import {
   T561Bus,
   T561Stop,
 } from './src/lib/gtfsRealtime';
+
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldPlaySound: true,
+    shouldSetBadge: false,
+    shouldShowBanner: true,
+    shouldShowList: true,
+  }),
+});
 
 const DEFAULT_BUS_LOCATION = {
   latitude: 3.0414985359397497,
@@ -94,14 +111,23 @@ export default function App() {
   const [buses, setBuses] = useState<T561Bus[]>([]);
   const [stops, setStops] = useState<T561Stop[]>([]);
   const [stopsError, setStopsError] = useState<string | null>(null);
+  const [checkpointAlertsEnabled, setCheckpointAlertsEnabled] = useState(false);
+  const [notificationError, setNotificationError] = useState<string | null>(null);
   const [matchedVehicles, setMatchedVehicles] = useState(0);
   const [lastChecked, setLastChecked] = useState<Date | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const stopsRef = useRef<T561Stop[]>([]);
+  const checkpointAlertsEnabledRef = useRef(false);
+  const previousBusPositionsRef = useRef(new Map<string, ObservedBusPosition>());
+  const notifiedTripsRef = useRef(new Set<string>());
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextState) => {
       setActive(nextState === 'active');
+      if (nextState !== 'active') {
+        previousBusPositionsRef.current.clear();
+      }
     });
 
     return () => subscription.remove();
@@ -119,6 +145,7 @@ export default function App() {
     void fetchT561Stops(controller.signal)
       .then((nextStops) => {
         if (!disposed) {
+          stopsRef.current = nextStops;
           setStops(nextStops);
         }
       })
@@ -142,6 +169,40 @@ export default function App() {
     };
   }, []);
 
+  const handleCheckpointAlertToggle = async (enabled: boolean) => {
+    setNotificationError(null);
+
+    if (!enabled) {
+      checkpointAlertsEnabledRef.current = false;
+      setCheckpointAlertsEnabled(false);
+      return;
+    }
+
+    try {
+      const currentPermissions = await Notifications.getPermissionsAsync();
+      let permissionStatus = currentPermissions.status;
+      if (permissionStatus !== 'granted') {
+        permissionStatus = (await Notifications.requestPermissionsAsync()).status;
+      }
+
+      if (permissionStatus !== 'granted') {
+        checkpointAlertsEnabledRef.current = false;
+        setCheckpointAlertsEnabled(false);
+        setNotificationError('Allow notifications in Android settings to enable this alert.');
+        return;
+      }
+
+      checkpointAlertsEnabledRef.current = true;
+      setCheckpointAlertsEnabled(true);
+    } catch (caught) {
+      checkpointAlertsEnabledRef.current = false;
+      setCheckpointAlertsEnabled(false);
+      setNotificationError(
+        caught instanceof Error ? caught.message : 'Could not enable checkpoint notifications.',
+      );
+    }
+  };
+
   useEffect(() => {
     if (!active) {
       return;
@@ -163,10 +224,49 @@ export default function App() {
       try {
         const snapshot = await fetchT561Snapshot(requestController.signal);
         if (!disposed) {
+          const observedAt = Date.now();
+          const checkpointPassages = findCheckpointPassages(
+            snapshot.buses,
+            previousBusPositionsRef.current,
+            stopsRef.current,
+            observedAt,
+          );
+          previousBusPositionsRef.current = new Map(
+            snapshot.buses.map((bus) => [bus.vehicleId, { bus, observedAt }]),
+          );
+
           setBuses(snapshot.buses);
           setMatchedVehicles(snapshot.matchedVehicles);
           setLastChecked(snapshot.fetchedAt);
           setError(null);
+
+          if (checkpointAlertsEnabledRef.current) {
+            for (const bus of checkpointPassages) {
+              const tripKey = bus.tripId ?? bus.vehicleId;
+              if (notifiedTripsRef.current.has(tripKey)) {
+                continue;
+              }
+
+              try {
+                await Notifications.scheduleNotificationAsync({
+                  content: {
+                    title: 'T561 passed 32 Avenue Bukit Serdang',
+                    body: `Bus ${bus.vehicleId} is moving toward Perumahan BS 9.`,
+                    sound: 'default',
+                    data: { route: 'T561', vehicleId: bus.vehicleId, tripId: bus.tripId },
+                  },
+                  trigger: null,
+                });
+                notifiedTripsRef.current.add(tripKey);
+              } catch (caught) {
+                setNotificationError(
+                  caught instanceof Error
+                    ? caught.message
+                    : 'Could not show the T561 checkpoint notification.',
+                );
+              }
+            }
+          }
         }
       } catch (caught) {
         if (!disposed && !requestController.signal.aborted) {
@@ -301,6 +401,22 @@ export default function App() {
             {stops.length > 0 ? `${stops.length} T561 bus stops shown on the map` : 'Loading T561 bus stops…'}
           </Text>
         )}
+        <View style={styles.alertRow}>
+          <View style={styles.alertCopy}>
+            <Text style={styles.alertTitle}>Checkpoint alert</Text>
+            <Text style={styles.alertDescription}>
+              Notify when T561 passes 32 Avenue toward Perumahan BS 9. Keep the app open.
+            </Text>
+          </View>
+          <Switch
+            accessibilityLabel="Enable T561 checkpoint alert"
+            value={checkpointAlertsEnabled}
+            onValueChange={(enabled) => void handleCheckpointAlertToggle(enabled)}
+            trackColor={{ false: '#CBD5D1', true: '#9BD7C3' }}
+            thumbColor={checkpointAlertsEnabled ? '#147D64' : undefined}
+          />
+        </View>
+        {notificationError ? <Text style={styles.errorText}>{notificationError}</Text> : null}
         <Text style={styles.attribution}>
           Live bus positions and GTFS stops · Prasarana via data.gov.my
         </Text>
@@ -316,6 +432,8 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: '#F5F8F7',
+    // SafeAreaView only applies insets on iOS, so clear the Android status bar here.
+    paddingTop: Platform.OS === 'android' ? (NativeStatusBar.currentHeight ?? 24) : 0,
   },
   footer: {
     alignItems: 'center',
@@ -457,6 +575,28 @@ const styles = StyleSheet.create({
     color: '#64786F',
     fontSize: 12,
     marginTop: 8,
+  },
+  alertRow: {
+    alignItems: 'center',
+    borderTopColor: '#E8EFEC',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 12,
+    paddingTop: 12,
+  },
+  alertCopy: {
+    flex: 1,
+  },
+  alertTitle: {
+    color: '#172D27',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  alertDescription: {
+    color: '#64786F',
+    fontSize: 11,
+    marginTop: 3,
   },
   errorText: {
     color: '#9C4A16',
