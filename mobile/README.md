@@ -1,8 +1,9 @@
 # T561 Bus Tracker
 
 A small Android-first Expo app that displays live Rapid KL T561 vehicle
-positions on Google Maps. It reads the Prasarana MRT-feeder GTFS Realtime
-vehicle-position feed from [data.gov.my](https://api.data.gov.my/gtfs-realtime/vehicle-position/prasarana?category=rapid-bus-mrtfeeder).
+positions and bus stops on Google Maps. It reads live positions from the
+Prasarana MRT-feeder GTFS Realtime feed and route stops from the GTFS Static
+feed on [data.gov.my](https://api.data.gov.my/gtfs-realtime/vehicle-position/prasarana?category=rapid-bus-mrtfeeder).
 
 ## Run with Expo Go
 
@@ -38,6 +39,10 @@ The app decodes the binary GTFS Realtime response, filters vehicles whose live
 once on launch and then every 30 seconds while the app is foregrounded; polling
 pauses in the background. The status panel shows the last successful check and
 surfaces network or feed errors without hiding the last known bus positions.
+
+On launch, the app downloads the Prasarana MRT-feeder static GTFS ZIP once,
+extracts the T561 route's stops, and shows each stop as a tappable map pin with
+its name and stop ID. Stops are not polled with the live vehicle positions.
 
 When a successful feed check contains no T561 vehicles, the map shows a
 clearly labeled fallback marker at `3.0414985359397497, 101.7049162076782`.

@@ -13,9 +13,11 @@ import {
 import MapView, { Callout, Marker, PROVIDER_GOOGLE, Region } from 'react-native-maps';
 import { T561BusIcon } from './src/components/T561BusIcon';
 import {
+  fetchT561Stops,
   fetchT561Snapshot,
   POLL_INTERVAL_MS,
   T561Bus,
+  T561Stop,
 } from './src/lib/gtfsRealtime';
 
 const DEFAULT_BUS_LOCATION = {
@@ -64,10 +66,34 @@ function BusMarker({ bus }: { bus: T561Bus }) {
   );
 }
 
+function StopMarker({ stop }: { stop: T561Stop }) {
+  return (
+    <Marker
+      coordinate={{ latitude: stop.latitude, longitude: stop.longitude }}
+      title={stop.name}
+      description={`T561 bus stop · Stop ID ${stop.stopId}`}
+      zIndex={1}
+      anchor={{ x: 0.5, y: 0.5 }}
+    >
+      <View style={styles.stopMarker}>
+        <View style={styles.stopDot} />
+      </View>
+      <Callout>
+        <View style={styles.callout}>
+          <Text style={styles.calloutTitle}>{stop.name}</Text>
+          <Text style={styles.calloutText}>T561 bus stop · Stop ID {stop.stopId}</Text>
+        </View>
+      </Callout>
+    </Marker>
+  );
+}
+
 export default function App() {
   const mapRef = useRef<MapView>(null);
   const [active, setActive] = useState(AppState.currentState === 'active');
   const [buses, setBuses] = useState<T561Bus[]>([]);
+  const [stops, setStops] = useState<T561Stop[]>([]);
+  const [stopsError, setStopsError] = useState<string | null>(null);
   const [matchedVehicles, setMatchedVehicles] = useState(0);
   const [lastChecked, setLastChecked] = useState<Date | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -79,6 +105,41 @@ export default function App() {
     });
 
     return () => subscription.remove();
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let disposed = false;
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 30_000);
+
+    void fetchT561Stops(controller.signal)
+      .then((nextStops) => {
+        if (!disposed) {
+          setStops(nextStops);
+        }
+      })
+      .catch((caught: unknown) => {
+        if (!disposed) {
+          setStopsError(
+            timedOut
+              ? 'The static GTFS request timed out.'
+              : caught instanceof Error
+                ? caught.message
+                : 'Could not load T561 bus stops.',
+          );
+        }
+      })
+      .finally(() => clearTimeout(timeout));
+
+    return () => {
+      disposed = true;
+      clearTimeout(timeout);
+      controller.abort();
+    };
   }, []);
 
   useEffect(() => {
@@ -184,6 +245,9 @@ export default function App() {
           initialRegion={INITIAL_REGION}
           toolbarEnabled={false}
         >
+          {stops.map((stop) => (
+            <StopMarker key={stop.stopId} stop={stop} />
+          ))}
           {buses.map((bus) => (
             <BusMarker key={bus.vehicleId} bus={bus} />
           ))}
@@ -230,8 +294,15 @@ export default function App() {
             : 'Live positions refresh every 30 seconds while this app is open.'}
         </Text>
         {error ? <Text style={styles.errorText}>{error}</Text> : null}
+        {stopsError ? (
+          <Text style={styles.errorText}>Bus stops could not be loaded: {stopsError}</Text>
+        ) : (
+          <Text style={styles.stopsText}>
+            {stops.length > 0 ? `${stops.length} T561 bus stops shown on the map` : 'Loading T561 bus stops…'}
+          </Text>
+        )}
         <Text style={styles.attribution}>
-          Live vehicle positions · Prasarana via data.gov.my
+          Live bus positions and GTFS stops · Prasarana via data.gov.my
         </Text>
       </View>
       <View style={styles.footer}>
@@ -297,6 +368,20 @@ const styles = StyleSheet.create({
   },
   map: {
     flex: 1,
+  },
+  stopMarker: {
+    alignItems: 'center',
+    height: 28,
+    justifyContent: 'center',
+    width: 28,
+  },
+  stopDot: {
+    backgroundColor: '#2878E5',
+    borderColor: '#FFFFFF',
+    borderRadius: 7,
+    borderWidth: 2,
+    height: 14,
+    width: 14,
   },
   callout: {
     minWidth: 170,
@@ -364,6 +449,11 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   updatedText: {
+    color: '#64786F',
+    fontSize: 12,
+    marginTop: 8,
+  },
+  stopsText: {
     color: '#64786F',
     fontSize: 12,
     marginTop: 8,
