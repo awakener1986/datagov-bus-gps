@@ -32,6 +32,14 @@ With Android Studio and an emulator or device configured, run:
 npx expo run:android
 ```
 
+To create an installable Android development build with EAS, add
+`GOOGLE_MAPS_API_KEY` to the EAS project's development environment, then run:
+
+```sh
+npx eas-cli build --platform android --profile development
+npx expo start --dev-client
+```
+
 ## Feed behavior
 
 The app decodes the binary GTFS Realtime response, filters vehicles whose live
@@ -43,6 +51,15 @@ surfaces network or feed errors without hiding the last known bus positions.
 On launch, the app downloads the Prasarana MRT-feeder static GTFS ZIP once,
 extracts the T561 route's stops, and shows each stop as a tappable map pin with
 its name and stop ID. Stops are not polled with the live vehicle positions.
+
+## Checkpoint alert
+
+Enable **Checkpoint alert** below the stop count and allow Android notifications
+when prompted. While the app remains open, it checks the 30-second live feed for
+a T561 bus passing within 120 metres of 32 Avenue Bukit Serdang while moving
+toward Perumahan BS 9. It sends a local Android notification once per trip.
+This is a foreground-only Expo Go feature: polling pauses when the app is in
+the background or closed, so it does not provide background tracking.
 
 When a successful feed check contains no T561 vehicles, the map shows a
 clearly labeled fallback marker at `3.0414985359397497, 101.7049162076782`.
